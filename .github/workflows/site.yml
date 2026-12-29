@@ -1,0 +1,56 @@
+name: Site
+on:
+  push:
+    branches: [main]
+    paths: ['.github/**', 'art/**', 'docs/shoot.py', 'src/**', 'tests/**', 'index.html', 'package.json']
+  workflow_dispatch:
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+concurrency:
+  group: site
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.13' }
+      - name: Render the projects with Blender, if they are missing
+        run: |
+          if [ ! -f public/projects/terraces-night.webp ]; then
+            sudo apt-get update -q
+            sudo apt-get install -yq libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libgl1 libegl1 libsm6 libice6
+            pip install -q bpy pillow
+            for name in house tower school library terraces; do
+              for when in day night; do python art/buildings.py $name $when 1300 44 | grep DONE; done
+            done
+            python art/export.py
+          fi
+      - run: npm install
+      - run: npm test
+      - run: npm run build
+      - name: Take the README pictures
+        run: |
+          pip install -q playwright
+          playwright install --with-deps chromium
+          python docs/shoot.py
+      - name: Save the pictures
+        run: |
+          git config user.name github-actions
+          git config user.email github-actions@users.noreply.github.com
+          git add public docs package-lock.json
+          git diff --cached --quiet || (git commit -m "Add renders and screenshots" && git push)
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: dist }
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: { name: github-pages, url: '${{ steps.site.outputs.page_url }}' }
+    steps:
+      - id: site
+        uses: actions/deploy-pages@v4
